@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>HappyBara</title>
+<meta name="description" content="HappyBara: a little happier, one task at a time." />
+<meta name="theme-color" content="#FFF9F0" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%90%B9%3C/text%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=Fraunces:opsz,wght@9..144,500;9..144,600&display=swap" rel="stylesheet" />
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          cream: "#FFF9F0", sand: "#EADCC8", clay: "#A98265", sage: "#DCE8D5",
+          peach: "#F7DCCB", cocoa: "#493A32", terra: "#D9876A", moss: "#8DAE84"
+        },
+        fontFamily: { display: ["Fraunces", "serif"], sans: ['"DM Sans"', "system-ui", "sans-serif"] },
+        boxShadow: { soft: "0 10px 30px -16px rgba(73,58,50,.28)" }
+      }
+    }
+  };
+</script>
+<style>
+  html { scroll-behavior: smooth; }
+  body { background: #FFF9F0; color: #493A32; font-family: "DM Sans", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  ::selection { background: #DCE8D5; }
+  input[type="date"], input[type="time"] { min-height: 46px; }
+  #boot { display: grid; place-items: center; height: 100vh; font-family: Fraunces, serif; color: #A98265; font-size: 1.25rem; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@18.3.1",
+    "react/jsx-runtime": "https://esm.sh/react@18.3.1/jsx-runtime",
+    "react-dom": "https://esm.sh/react-dom@18.3.1?external=react",
+    "react-dom/client": "https://esm.sh/react-dom@18.3.1/client?external=react",
+    "framer-motion": "https://esm.sh/framer-motion@11.11.17?external=react,react-dom",
+    "lucide-react": "https://esm.sh/lucide-react@0.460.0?external=react"
+  }
+}
+</script>
+<script src="https://unpkg.com/@babel/standalone@7.26.4/babel.min.js"></script>
+</head>
+<body>
+<div id="root"><div id="boot">HappyBara is waking up…</div></div>
+
+<script type="text/babel" data-type="module" data-presets="react">
+import React, { useState, useEffect, useCallback } from "react";
+import { createRoot } from "react-dom/client";
+import { motion, AnimatePresence, MotionConfig } from "framer-motion";
+import {
+  Home, ListChecks, CalendarDays, Repeat, Timer, NotebookPen, Plus, Check, Pencil, Trash2, X,
+  Play, Pause, RotateCcw, Sparkles, Flame, BookOpen, Heart, Briefcase, Dumbbell, Clock, ArrowRight
+} from "lucide-react";
+
+/* ---------- helpers ---------- */
+const pad = (n) => String(n).padStart(2, "0");
+const keyOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parseKey = (k) => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); };
+const addDays = (k, n) => { const d = parseKey(k); d.setDate(d.getDate() + n); return keyOf(d); };
+const weekOf = (k) => { const off = (parseKey(k).getDay() + 6) % 7; const mon = addDays(k, -off); return Array.from({ length: 7 }, (_, i) => addDays(mon, i)); };
+const fmtShort = (k) => parseKey(k).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+const fmtDue = (k, today) => k === today ? "Today" : k === addDays(today, 1) ? "Tomorrow" : k === addDays(today, -1) ? "Yesterday" : fmtShort(k);
+const fmtClock = (s) => `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
+const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36);
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const PRI_RANK = { High: 0, Medium: 1, Low: 2 };
+const isTodayTask = (t, today) => t.due === today || (!t.done && t.due && t.due < today);
+const byPriority = (a, b) => (a.done - b.done) || (PRI_RANK[a.priority] - PRI_RANK[b.priority]) || (a.due || "9999").localeCompare(b.due || "9999") || (b.createdAt - a.createdAt);
+const streakOf = (log, today) => { let d = log[today] ? today : addDays(today, -1), n = 0; while (log[d]) { n++; d = addDays(d, -1); } return n; };
+
+function useLS(key, init) {
+  const [v, setV] = useState(() => {
+    try { const raw = localStorage.getItem(key); if (raw !== null) return JSON.parse(raw); } catch (e) {}
+    return typeof init === "function" ? init() : init;
+  });
+  useEffect(() => { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) {} }, [key, v]);
+  return [v, setV];
+}
+
+function useClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => { const id = setInterval(() => setNow(new Date()), 30000); return () => clearInterval(id); }, []);
+  return now;
+}
+
+function useModal() {
+  const [s, setS] = useState({ open: false, item: null, k: 0 });
+  return { ...s, show: (item = null) => setS((m) => ({ open: true, item, k: m.k + 1 })), hide: () => setS((m) => ({ ...m, open: false })) };
+}
+
+const beep = () => {
+  try {
+    const A = window.AudioContext || window.webkitAudioContext; const c = new A();
+    [0, 0.28].forEach((t, i) => {
+      const o = c.createOscillator(), g = c.createGain(); o.frequency.value = i ? 660 : 523; o.connect(g); g.connect(c.destination);
+      g.gain.setValueAtTime(0.0001, c.currentTime + t); g.gain.exponentialRampToValueAtTime(0.18, c.currentTime + t + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + t + 0.5); o.start(c.currentTime + t); o.stop(c.currentTime + t + 0.55);
+    });
+  } catch (e) {}
+};
+
+/* ---------- constants & seed data ---------- */
+const CATS = ["Study", "Personal", "Work", "Health", "Other"];
+const PRIS = ["High", "Medium", "Low"];
+const CAT_STYLE = {
+  Study: { icon: BookOpen, bg: "bg-sage" }, Personal: { icon: Heart, bg: "bg-peach" }, Work: { icon: Briefcase, bg: "bg-sand" },
+  Health: { icon: Dumbbell, bg: "bg-white border border-sand" }, Other: { icon: Sparkles, bg: "bg-cream border border-sand" }
+};
+const PRI_DOT = { High: "bg-terra", Medium: "bg-clay", Low: "bg-moss" };
+const NOTE_COLORS = { sage: "bg-sage", peach: "bg-peach", sand: "bg-sand/70", white: "bg-white" };
+const HABIT_ICONS = ["📖", "✏️", "💧", "🏃", "📝", "🧘", "🌙", "🥗", "🎧", "🪴"];
+const DUR = { focus: 1500, short: 300, long: 900 };
+const NAV = [
+  { id: "home", label: "Home", short: "Home", icon: Home },
+  { id: "tasks", label: "My Tasks", short: "Tasks", icon: ListChecks },
+  { id: "planner", label: "Daily Planner", short: "Planner", icon: CalendarDays },
+  { id: "habits", label: "Habits", short: "Habits", icon: Repeat },
+  { id: "focus", label: "Focus Corner", short: "Focus", icon: Timer },
+  { id: "notes", label: "Happy Notes", short: "Notes", icon: NotebookPen }
+];
+const ROTATING = ["Slow progress is still progress.", "Take a breath. You've got this.", "Even capybaras take breaks.", "One little task at a time.", "Soft days count too.", "You don't have to do it all today."];
+const DAILY = ["Drink some water. Your future self says thanks.", "Choose one thing that matters and begin there.", "Rest is part of the work.", "Kind is better than perfect.", "Look how far you've already come.", "Unclench your shoulders and breathe out slowly.", "Be as gentle with yourself as you'd be with a friend."];
+const CHEERS = ["Nicely done!", "One little task closer.", "That's a win.", "Capybara approved.", "Look at you go."];
+const GREET = {
+  morning: ["Good morning", "A fresh start. Ready to make today a little better?"],
+  afternoon: ["Good afternoon", "Ready to make today a little better?"],
+  evening: ["Good evening", "A gentle evening. What's still on your list?"],
+  night: ["Good night", "Still up? Keep it light and wrap up gently."]
+};
+
+const seedTasks = () => {
+  const t = todayKey(); const mk = (title, description, priority, category, due, done = false) => ({ id: uid(), title, description, priority, category, due, done, createdAt: Date.now() - Math.random() * 1e6 });
+  return [
+    mk("Finish chapter 4 reading", "Highlight key ideas and jot down two questions.", "High", "Study", t),
+    mk("Reply to the group project thread", "", "Medium", "Work", t),
+    mk("Water the plants", "", "Low", "Personal", t, true),
+    mk("Take a 20 minute walk", "Fresh air, no phone.", "Medium", "Health", addDays(t, 1)),
+    mk("Plan next week", "Pick the three things that matter most.", "Medium", "Personal", addDays(t, 3)),
+    mk("Book a dentist appointment", "", "Low", "Health", addDays(t, 5))
+  ];
+};
+function todayKey() { return keyOf(new Date()); }
+const seedHabits = () => {
+  const t = todayKey(); const past = [6, 5, 4, 3, 2, 1].map((n) => addDays(t, -n)); const log = (fn) => Object.fromEntries(past.filter(fn).map((d) => [d, true]));
+  return [
+    { id: uid(), name: "Reading", icon: "📖", log: log((_, i) => i % 2 === 0) },
+    { id: uid(), name: "Studying", icon: "✏️", log: log(() => true) },
+    { id: uid(), name: "Drinking water", icon: "💧", log: log((_, i) => i !== 1) },
+    { id: uid(), name: "Exercising", icon: "🏃", log: log((_, i) => i % 3 === 0) },
+    { id: uid(), name: "Journaling", icon: "📝", log: log((_, i) => i > 0 && i % 2 === 1) }
+  ];
+};
+const seedNotes = () => [
+  { id: uid(), title: "Little wins", body: "Finished the reading early.\nTook a proper lunch break.\nWalked outside for ten minutes.", color: "sage", updated: Date.now() - 3e5 },
+  { id: uid(), title: "Ideas to try", body: "A tiny weekly review on Sundays.\nNo phone for the first hour of the morning.", color: "peach", updated: Date.now() - 2e5 },
+  { id: uid(), title: "Gentle reminder", body: "Progress over perfection. Rest is productive too.", color: "sand", updated: Date.now() - 1e5 }
+];
+const seedPlanner = () => ({
+  [todayKey()]: {
+    note: "",
+    schedule: [
+      { id: uid(), time: "09:00", text: "Slow morning and breakfast", done: false },
+      { id: uid(), time: "10:30", text: "Deep focus: reading", done: false },
+      { id: uid(), time: "13:00", text: "Lunch away from the screen", done: false },
+      { id: uid(), time: "16:30", text: "Tidy up and plan tomorrow", done: false }
+    ]
+  }
+});
+
+/* ---------- ui primitives ---------- */
+const inputCls = "w-full rounded-2xl border border-sand bg-white px-4 py-3 text-sm text-cocoa placeholder:text-clay/70 focus:outline-none focus:ring-2 focus:ring-clay/30";
+const labelCls = "mb-1.5 block text-xs font-medium uppercase tracking-wide text-cocoa/70";
+
+function Capybara({ mood = "happy", yuzu = false, className = "" }) {
+  return (
+    <motion.div className={className} animate={{ y: [0, -3, 0] }} transition={{ duration: 4.5, repeat: Infinity, ease: "easeInOut" }}>
+      <svg viewBox="0 0 224 156" role="img" aria-label="A friendly capybara" className="h-auto w-full">
+        <ellipse cx="108" cy="146" rx="84" ry="6" fill="#493A32" opacity=".08" />
+        <rect x="46" y="106" width="20" height="36" rx="10" fill="#8F6A50" />
+        <rect x="120" y="106" width="20" height="36" rx="10" fill="#8F6A50" />
+        <ellipse cx="102" cy="90" rx="72" ry="42" fill="#A98265" />
+        <ellipse cx="102" cy="110" rx="50" ry="17" fill="#BC987C" opacity=".6" />
+        <rect x="140" y="48" width="66" height="58" rx="27" fill="#A98265" />
+        <ellipse cx="192" cy="84" rx="22" ry="18" fill="#BC987C" />
+        <ellipse cx="207" cy="78" rx="6" ry="5" fill="#493A32" />
+        <ellipse cx="152" cy="53" rx="7" ry="9" fill="#8F6A50" />
+        {mood === "calm"
+          ? <path d="M163 70 q6 5 12 0" stroke="#493A32" strokeWidth="2.8" strokeLinecap="round" fill="none" />
+          : <g><circle cx="170" cy="69" r="3.8" fill="#493A32" /><circle cx="171.2" cy="67.8" r="1.1" fill="#fff" /></g>}
+        <ellipse cx="168" cy="86" rx="7" ry="4.5" fill="#F7DCCB" opacity=".95" />
+        <path d="M192 92 q5 4 10 0" stroke="#493A32" strokeWidth="2" strokeLinecap="round" fill="none" />
+        {yuzu && <g><circle cx="172" cy="44" r="10" fill="#F2B77A" /><circle cx="168.5" cy="40.5" r="2.6" fill="#fff" opacity=".5" /></g>}
+      </svg>
+    </motion.div>
+  );
+}
+
+function LogoMark() {
+  return (
+    <svg viewBox="0 0 40 40" className="h-full w-full" aria-hidden="true">
+      <circle cx="12" cy="12" r="4.2" fill="#8F6A50" />
+      <rect x="5" y="10" width="30" height="24" rx="12" fill="#A98265" />
+      <ellipse cx="27" cy="26" rx="8" ry="6.5" fill="#BC987C" />
+      <ellipse cx="32" cy="23.5" rx="2" ry="1.7" fill="#493A32" />
+      <circle cx="21" cy="19" r="1.8" fill="#493A32" />
+    </svg>
+  );
+}
+
+const Card = ({ className = "", delay = 0, children }) => (
+  <motion.section initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, delay }} className={`rounded-3xl border border-sand/60 bg-white shadow-soft ${className}`}>{children}</motion.section>
+);
+
+const Btn = ({ variant = "primary", className = "", children, ...p }) => {
+  const v = { primary: "bg-cocoa text-cream hover:bg-cocoa/90", soft: "bg-sage text-cocoa hover:bg-sage/70", peach: "bg-peach text-cocoa hover:bg-peach/70", ghost: "bg-transparent text-cocoa hover:bg-sand/50" };
+  return <motion.button whileHover={{ y: -1 }} whileTap={{ scale: 0.96 }} className={`inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${v[variant]} ${className}`} {...p}>{children}</motion.button>;
+};
+
+const IconBtn = ({ label, className = "", children, ...p }) => (
+  <motion.button whileTap={{ scale: 0.88 }} aria-label={label} title={label} className={`grid h-9 w-9 place-items-center rounded-full text-clay transition-colors hover:bg-sand/50 hover:text-cocoa ${className}`} {...p}>{children}</motion.button>
+);
+
+const Field = ({ label, children }) => <label className="block"><span className={labelCls}>{label}</span>{children}</label>;
+const Group = ({ label, children }) => <div role="group" aria-label={label}><span className={labelCls}>{label}</span>{children}</div>;
+
+const PageHeader = ({ title, sub, action }) => (
+  <div className="mb-6 flex flex-wrap items-end justify-between gap-4 md:mb-8">
+    <div><h1 className="font-display text-3xl text-cocoa md:text-4xl">{title}</h1>{sub && <p className="mt-1 text-cocoa/70">{sub}</p>}</div>
+    {action}
+  </div>
+);
+
+function Modal({ open, onClose, title, children }) {
+  useEffect(() => {
+    if (!open) return;
+    const h = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h);
+  }, [open, onClose]);
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div className="fixed inset-0 z-50 flex items-end justify-center bg-cocoa/30 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+          <motion.div role="dialog" aria-modal="true" aria-label={title} className="max-h-[92vh] w-full overflow-y-auto rounded-t-[2rem] bg-cream p-6 shadow-soft sm:max-w-lg sm:rounded-[2rem] sm:p-8" initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 40, opacity: 0 }} transition={{ type: "spring", damping: 28, stiffness: 320 }}>
+            <div className="mb-5 flex items-center justify-between"><h2 className="font-display text-2xl text-cocoa">{title}</h2><IconBtn label="Close" onClick={onClose}><X size={18} /></IconBtn></div>
+            {children}
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+function CheckCircle({ done, onClick, label }) {
+  return (
+    <motion.button aria-label={label || (done ? "Mark as not done" : "Mark as done")} aria-pressed={done} onClick={onClick} whileTap={{ scale: 0.82 }}
+      className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full border-2 transition-colors ${done ? "border-moss bg-moss text-white" : "border-clay/60 bg-white hover:border-clay"}`}>
+      <AnimatePresence>{done && <motion.span initial={{ scale: 0, rotate: -30 }} animate={{ scale: 1, rotate: 0 }} exit={{ scale: 0 }} className="grid place-items-center"><Check size={15} strokeWidth={3} /></motion.span>}</AnimatePresence>
+    </motion.button>
+  );
+}
+
+function EmptyState({ title, text, action }) {
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex flex-col items-center rounded-3xl border border-dashed border-sand bg-white/50 px-6 py-12 text-center">
+      <Capybara mood="calm" className="w-36" />
+      <h3 className="mt-4 font-display text-xl text-cocoa">{title}</h3>
+      <p className="mt-1 max-w-xs text-sm text-cocoa/70">{text}</p>
+      {action && <div className="mt-5">{action}</div>}
+    </motion.div>
+  );
+}
+
+function Ring({ value, size = 140, stroke = 12, children }) {
+  const r = (size - stroke) / 2, C = 2 * Math.PI * r;
+  return (
+    <div className="relative grid place-items-center" style={{ width: size, height: size }}>
+      <svg width={size} height={size} className="-rotate-90" aria-hidden="true">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#EADCC8" strokeWidth={stroke} opacity=".6" />
+        <motion.circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#8DAE84" strokeWidth={stroke} strokeLinecap="round" strokeDasharray={C} initial={{ strokeDashoffset: C }} animate={{ strokeDashoffset: C * (1 - value) }} transition={{ duration: 0.7, ease: "easeOut" }} />
+      </svg>
+      <div className="absolute inset-0 grid place-items-center text-center">{children}</div>
+    </div>
+  );
+}
+
+/* ---------- tasks ---------- */
+const TaskItem = React.forwardRef(function TaskItem({ task, today, onToggle, onEdit, onDelete }, ref) {
+  const cat = CAT_STYLE[task.category] || CAT_STYLE.Other; const Icon = cat.icon;
+  const overdue = !task.done && task.due && task.due < today;
+  return (
+    <motion.li ref={ref} layout initial={{ opacity: 0, y: 10, scale: 0.98 }} animate={{ opacity: task.done ? 0.72 : 1, y: 0, scale: 1 }} exit={{ opacity: 0, x: 40, scale: 0.96 }} transition={{ duration: 0.25 }}
+      className="flex items-start gap-3 rounded-3xl border border-sand/60 bg-white p-4 shadow-soft sm:gap-4 sm:p-5">
+      <CheckCircle done={task.done} onClick={() => onToggle(task.id)} />
+      <div className="min-w-0 flex-1">
+        <p className={`break-words font-medium ${task.done ? "text-cocoa/60 line-through decoration-clay/60" : "text-cocoa"}`}>{task.title}</p>
+        {task.description && <p className="mt-1 break-words text-sm text-cocoa/70">{task.description}</p>}
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 ${cat.bg}`}><Icon size={12} />{task.category}</span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-sand bg-cream px-2.5 py-1"><span className={`h-2 w-2 rounded-full ${PRI_DOT[task.priority]}`} />{task.priority}</span>
+          {task.due && <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 ${overdue ? "bg-peach" : "text-cocoa/70"}`}><CalendarDays size={12} />{overdue ? "Overdue · " : ""}{fmtDue(task.due, today)}</span>}
+        </div>
+      </div>
+      <div className="-mr-1 flex shrink-0">
+        <IconBtn label={`Edit ${task.title}`} onClick={() => onEdit(task)}><Pencil size={16} /></IconBtn>
+        <IconBtn label={`Delete ${task.title}`} onClick={() => onDelete(task.id)}><Trash2 size={16} /></IconBtn>
+      </div>
+    </motion.li>
+  );
+});
+
+function TaskForm({ initial, today, onSave, onCancel }) {
+  const [f, setF] = useState(() => ({ title: "", description: "", priority: "Medium", category: "Personal", due: today, ...initial }));
+  const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
+  const submit = (e) => { e.preventDefault(); if (!f.title.trim()) return; onSave({ title: f.title.trim(), description: f.description.trim(), priority: f.priority, category: f.category, due: f.due || "" }); };
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <Field label="Task"><input autoFocus className={inputCls} value={f.title} maxLength={120} onChange={(e) => set("title", e.target.value)} placeholder="What would you like to get done?" /></Field>
+      <Field label="Description"><textarea className={inputCls} rows={3} value={f.description} onChange={(e) => set("description", e.target.value)} placeholder="Add a few details (optional)" /></Field>
+      <Group label="Priority">
+        <div className="grid grid-cols-3 gap-2">
+          {PRIS.map((p) => <button type="button" key={p} aria-pressed={f.priority === p} onClick={() => set("priority", p)} className={`flex items-center justify-center gap-2 rounded-2xl border py-2.5 text-sm transition-colors ${f.priority === p ? "border-cocoa bg-cocoa text-cream" : "border-sand bg-white text-cocoa hover:bg-sand/40"}`}><span className={`h-2 w-2 rounded-full ${PRI_DOT[p]}`} />{p}</button>)}
+        </div>
+      </Group>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Field label="Category"><select className={inputCls} value={f.category} onChange={(e) => set("category", e.target.value)}>{CATS.map((c) => <option key={c}>{c}</option>)}</select></Field>
+        <Field label="Due date"><input type="date" className={inputCls} value={f.due || ""} onChange={(e) => set("due", e.target.value)} /></Field>
+      </div>
+      <div className="flex justify-end gap-2 pt-2"><Btn type="button" variant="ghost" onClick={onCancel}>Cancel</Btn><Btn type="submit" disabled={!f.title.trim()}>{initial ? "Save changes" : "Add task"}</Btn></div>
+    </form>
+  );
+}
+
+function TasksPage({ tasks, today, addTask, updateTask, deleteTask, toggleTask }) {
+  const [filter, setFilter] = useState("All"); const [cat, setCat] = useState("All"); const modal = useModal();
+  const match = { All: () => true, Today: (t) => isTodayTask(t, today), Upcoming: (t) => !t.done && t.due && t.due > today, Completed: (t) => t.done };
+  const FILTERS = Object.keys(match);
+  const list = tasks.filter(match[filter]).filter((t) => cat === "All" || t.category === cat).sort(byPriority);
+  const save = (data) => { modal.item ? updateTask(modal.item.id, data) : addTask(data); modal.hide(); };
+  return (
+    <>
+      <PageHeader title="My Tasks" sub="Everything on your plate, gently organised." action={<Btn onClick={() => modal.show()}><Plus size={16} />New task</Btn>} />
+      <div className="mb-3 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Task filters">
+        {FILTERS.map((f) => {
+          const n = tasks.filter(match[f]).length;
+          return <button key={f} role="tab" aria-selected={filter === f} onClick={() => setFilter(f)} className={`shrink-0 rounded-full px-4 py-2 text-sm transition-colors ${filter === f ? "bg-cocoa text-cream" : "bg-white text-cocoa hover:bg-sand/50 border border-sand/70"}`}>{f}<span className={`ml-2 text-xs ${filter === f ? "text-cream/70" : "text-cocoa/60"}`}>{n}</span></button>;
+        })}
+      </div>
+      <div className="mb-6 flex gap-2 overflow-x-auto pb-1" aria-label="Category filters">
+        {["All", ...CATS].map((c) => <button key={c} aria-pressed={cat === c} onClick={() => setCat(c)} className={`shrink-0 rounded-full px-3 py-1.5 text-xs transition-colors ${cat === c ? "bg-sage text-cocoa" : "text-cocoa/70 hover:bg-sand/50"}`}>{c === "All" ? "All categories" : c}</button>)}
+      </div>
+      {list.length === 0
+        ? <EmptyState title={tasks.length === 0 ? "A blank page, how lovely" : "Nothing here right now"} text={tasks.length === 0 ? "Add your first task and begin with something small." : "Try another filter, or add a new task."} action={<Btn onClick={() => modal.show()}><Plus size={16} />Add a task</Btn>} />
+        : <ul className="space-y-3"><AnimatePresence mode="popLayout" initial={false}>{list.map((t) => <TaskItem key={t.id} task={t} today={today} onToggle={toggleTask} onEdit={modal.show} onDelete={deleteTask} />)}</AnimatePresence></ul>}
+      <Modal open={modal.open} onClose={modal.hide} title={modal.item ? "Edit task" : "New task"}>
+        <TaskForm key={modal.k} initial={modal.item} today={today} onSave={save} onCancel={modal.hide} />
+      </Modal>
+    </>
+  );
+}
+
+/* ---------- home ---------- */
+function CapybaraCorner({ today }) {
+  const [i, setI] = useState(0);
+  useEffect(() => { const id = setInterval(() => setI((x) => (x + 1) % ROTATING.length), 7000); return () => clearInterval(id); }, [i]);
+  const day = Math.floor(parseKey(today).getTime() / 86400000);
+  return (
+    <Card delay={0.2} className="flex flex-col p-6">
+      <div className="flex items-center justify-between"><h2 className="font-display text-xl">Capybara Corner</h2><Sparkles size={18} className="text-clay" /></div>
+      <div className="mx-auto mt-3 w-36"><Capybara mood="calm" yuzu /></div>
+      <div className="mt-3 grid min-h-[3.5rem] place-items-center text-center">
+        <AnimatePresence mode="wait"><motion.p key={i} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.25 }} className="font-display text-lg leading-snug">“{ROTATING[i]}”</motion.p></AnimatePresence>
+      </div>
+      <button onClick={() => setI((x) => (x + 1) % ROTATING.length)} className="mx-auto mt-2 inline-flex items-center gap-1.5 text-xs text-clay hover:text-cocoa"><RotateCcw size={12} />Another one</button>
+      <div className="mt-4 rounded-2xl bg-peach/70 p-4"><p className="text-xs font-medium uppercase tracking-wide text-cocoa/70">Daily reminder</p><p className="mt-1 text-sm">{DAILY[day % DAILY.length]}</p></div>
+    </Card>
+  );
+}
+
+function HomePage({ tasks, today, now, name, setPrefs, addTask, toggleTask }) {
+  const hr = now.getHours(); const part = hr < 5 ? "night" : hr < 12 ? "morning" : hr < 17 ? "afternoon" : hr < 21 ? "evening" : "night";
+  const [hello, line] = GREET[part];
+  const todays = tasks.filter((t) => isTodayTask(t, today)); const doneN = todays.filter((t) => t.done).length; const pendN = todays.length - doneN;
+  const value = todays.length ? doneN / todays.length : 0;
+  const [quick, setQuick] = useState("");
+  const submit = (e) => { e.preventDefault(); const v = quick.trim(); if (!v) return; addTask({ title: v, description: "", priority: "Medium", category: "Personal", due: today }); setQuick(""); };
+  const list = [...todays].sort(byPriority).slice(0, 6);
+  const note = todays.length === 0 ? "A clear day. Add something small to begin." : pendN === 0 ? "All done. Rest like a capybara." : doneN === 0 ? "Pick one small task to begin." : "Lovely progress. Keep it gentle.";
+  return (
+    <div className="grid gap-5 lg:grid-cols-3">
+      <Card className="relative overflow-hidden bg-sage/70 p-6 sm:p-8 lg:col-span-2">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="order-2 sm:order-1 sm:max-w-md">
+            <p className="text-sm text-cocoa/70">{now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</p>
+            <h1 className="mt-1 font-display text-3xl leading-tight sm:text-4xl">{hello}{name ? `, ${name}` : ""}!</h1>
+            <p className="mt-2 text-cocoa/80">{line}</p>
+            <form onSubmit={submit} className="mt-5 flex gap-2">
+              <input value={quick} onChange={(e) => setQuick(e.target.value)} maxLength={120} aria-label="Quick add a task for today" placeholder="Add a task for today…" className="min-w-0 flex-1 rounded-full border border-white bg-white/90 px-5 py-3 text-sm placeholder:text-clay/70 focus:outline-none focus:ring-2 focus:ring-clay/30" />
+              <Btn type="submit" disabled={!quick.trim()} aria-label="Add task"><Plus size={16} /><span className="hidden sm:inline">Add</span></Btn>
+            </form>
+          </div>
+          <div className="order-1 w-36 sm:order-2 sm:w-52 sm:shrink-0"><Capybara /></div>
+        </div>
+      </Card>
+
+      <Card delay={0.1} className="p-6">
+        <h2 className="font-display text-xl">Today's progress</h2>
+        <div className="mt-4 flex items-center gap-5">
+          <Ring value={value} size={116} stroke={11}><span className="font-display text-2xl">{Math.round(value * 100)}%</span></Ring>
+          <div className="grid flex-1 gap-2">
+            <div className="rounded-2xl bg-sage/60 px-4 py-2.5"><p className="font-display text-2xl leading-none">{doneN}</p><p className="mt-1 text-xs text-cocoa/70">Completed</p></div>
+            <div className="rounded-2xl bg-peach/60 px-4 py-2.5"><p className="font-display text-2xl leading-none">{pendN}</p><p className="mt-1 text-xs text-cocoa/70">Pending</p></div>
+          </div>
+        </div>
+        <p className="mt-4 text-sm text-cocoa/70">{note}</p>
+      </Card>
+
+      <Card delay={0.15} className="p-6 lg:col-span-2">
+        <div className="mb-4 flex items-center justify-between"><h2 className="font-display text-xl">Today's tasks</h2><a href="#/tasks" className="inline-flex items-center gap-1 text-sm text-clay hover:text-cocoa">All tasks <ArrowRight size={14} /></a></div>
+        {list.length === 0
+          ? <p className="rounded-2xl bg-cream px-4 py-6 text-center text-sm text-cocoa/70">Nothing due today. Enjoy the quiet, or add a task above.</p>
+          : <ul className="space-y-2"><AnimatePresence initial={false} mode="popLayout">{list.map((t) => (
+            <motion.li layout key={t.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, x: 20 }} className="flex items-start gap-3 rounded-2xl bg-cream/70 px-4 py-3">
+              <CheckCircle done={t.done} onClick={() => toggleTask(t.id)} />
+              <div className="min-w-0 flex-1"><p className={`break-words text-sm font-medium ${t.done ? "text-cocoa/60 line-through" : ""}`}>{t.title}</p><p className="mt-0.5 text-xs text-cocoa/70">{t.category}{t.due && t.due < today ? " · Overdue" : ""}</p></div>
+              <span className={`mt-2 h-2.5 w-2.5 shrink-0 rounded-full ${PRI_DOT[t.priority]}`} title={`${t.priority} priority`} />
+            </motion.li>))}</AnimatePresence></ul>}
+      </Card>
+
+      <CapybaraCorner today={today} />
+
+      <Card delay={0.25} className="p-5 lg:col-span-3">
+        <label className="flex flex-wrap items-center gap-3 text-sm text-cocoa/80">
+          <span>What should HappyBara call you?</span>
+          <input value={name} onChange={(e) => setPrefs((p) => ({ ...p, name: e.target.value.slice(0, 24) }))} placeholder="Your name" className="w-48 rounded-full border border-sand bg-cream px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-clay/30" />
+        </label>
+      </Card>
+    </div>
+  );
+}
+
+/* ---------- planner ---------- */
+function PlannerPage({ tasks, today, planner, setPlanner, toggleTask }) {
+  const day = planner[today] || { schedule: [], note: "" };
+  const update = (patch) => setPlanner((p) => ({ ...p, [today]: { schedule: [], note: "", ...(p[today] || {}), ...patch } }));
+  const [time, setTime] = useState("09:00"); const [text, setText] = useState("");
+  const pending = tasks.filter((t) => isTodayTask(t, today) && !t.done).sort(byPriority);
+  const priorities = pending.slice(0, 3);
+  const important = tasks.filter((t) => !t.done && t.priority === "High").sort(byPriority);
+  const schedule = [...day.schedule].sort((a, b) => a.time.localeCompare(b.time));
+  const addSlot = (e) => { e.preventDefault(); if (!text.trim()) return; update({ schedule: [...day.schedule, { id: uid(), time, text: text.trim(), done: false }] }); setText(""); };
+  const toggleSlot = (id) => update({ schedule: day.schedule.map((s) => s.id === id ? { ...s, done: !s.done } : s) });
+  const delSlot = (id) => update({ schedule: day.schedule.filter((s) => s.id !== id) });
+  return (
+    <>
+      <PageHeader title="Daily Planner" sub={parseKey(today).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })} />
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card className="p-6">
+          <h2 className="font-display text-xl">Today's priorities</h2>
+          <p className="mb-4 text-sm text-cocoa/70">Your top three from today's tasks.</p>
+          {priorities.length === 0 ? <p className="rounded-2xl bg-cream px-4 py-5 text-center text-sm text-cocoa/70">Nothing pending today. Lovely.</p>
+            : <ol className="space-y-2">{priorities.map((t, i) => (
+              <li key={t.id} className="flex items-start gap-3 rounded-2xl bg-sage/50 px-4 py-3">
+                <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-white font-display text-sm">{i + 1}</span>
+                <div className="min-w-0 flex-1"><p className="break-words text-sm font-medium">{t.title}</p><p className="text-xs text-cocoa/70">{t.priority} · {t.category}</p></div>
+                <CheckCircle done={false} onClick={() => toggleTask(t.id)} label={`Complete ${t.title}`} />
+              </li>))}</ol>}
+        </Card>
+
+        <Card delay={0.05} className="p-6">
+          <h2 className="font-display text-xl">Important tasks</h2>
+          <p className="mb-4 text-sm text-cocoa/70">All high priority tasks still open.</p>
+          {important.length === 0 ? <p className="rounded-2xl bg-cream px-4 py-5 text-center text-sm text-cocoa/70">No high priority tasks open.</p>
+            : <ul className="space-y-2">{important.map((t) => (
+              <li key={t.id} className="flex items-center gap-3 rounded-2xl bg-peach/50 px-4 py-3">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-terra" />
+                <p className="min-w-0 flex-1 break-words text-sm font-medium">{t.title}</p>
+                <span className="shrink-0 text-xs text-cocoa/70">{t.due ? fmtDue(t.due, today) : "No date"}</span>
+              </li>))}</ul>}
+        </Card>
+
+        <Card delay={0.1} className="p-6">
+          <h2 className="font-display text-xl">Daily schedule</h2>
+          <form onSubmit={addSlot} className="mb-4 mt-3 grid grid-cols-[auto_1fr] gap-2 sm:grid-cols-[auto_1fr_auto]">
+            <input type="time" aria-label="Time" value={time} onChange={(e) => setTime(e.target.value || "09:00")} className={inputCls + " w-auto"} />
+            <input aria-label="What's planned" value={text} onChange={(e) => setText(e.target.value)} maxLength={80} placeholder="What's planned?" className={inputCls} />
+            <Btn type="submit" disabled={!text.trim()} className="col-span-2 sm:col-span-1"><Plus size={16} />Add</Btn>
+          </form>
+          {schedule.length === 0 ? <p className="rounded-2xl bg-cream px-4 py-5 text-center text-sm text-cocoa/70">Your day is wide open. Add a time block above.</p>
+            : <ul className="space-y-2"><AnimatePresence initial={false}>{schedule.map((s) => (
+              <motion.li layout key={s.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 20 }} className="flex items-center gap-3 rounded-2xl bg-cream/80 px-4 py-2.5">
+                <span className="w-14 shrink-0 text-sm font-medium text-clay">{s.time}</span>
+                <p className={`min-w-0 flex-1 break-words text-sm ${s.done ? "text-cocoa/60 line-through" : ""}`}>{s.text}</p>
+                <IconBtn label={s.done ? `Mark ${s.text} not done` : `Mark ${s.text} done`} onClick={() => toggleSlot(s.id)}><Check size={16} className={s.done ? "text-moss" : ""} /></IconBtn>
+                <IconBtn label={`Remove ${s.text}`} onClick={() => delSlot(s.id)}><Trash2 size={15} /></IconBtn>
+              </motion.li>))}</AnimatePresence></ul>}
+        </Card>
+
+        <Card delay={0.15} className="flex flex-col p-6">
+          <h2 className="font-display text-xl">Personal notes</h2>
+          <p className="mb-3 text-sm text-cocoa/70">Saved automatically for today.</p>
+          <textarea aria-label="Personal notes for today" value={day.note} onChange={(e) => update({ note: e.target.value })} placeholder="Thoughts, reminders, how today feels…" className={inputCls + " min-h-[11rem] flex-1 resize-y"} />
+        </Card>
+      </div>
+    </>
+  );
+}
+
+/* ---------- habits ---------- */
+function HabitForm({ initial, onSave, onCancel }) {
+  const [name, setName] = useState(initial ? initial.name : ""); const [icon, setIcon] = useState(initial ? initial.icon : HABIT_ICONS[0]);
+  const submit = (e) => { e.preventDefault(); if (!name.trim()) return; onSave({ name: name.trim(), icon }); };
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <Field label="Habit"><input autoFocus className={inputCls} value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder="e.g. Stretch for five minutes" /></Field>
+      <Group label="Icon"><div className="flex flex-wrap gap-2">{HABIT_ICONS.map((ic) => <button type="button" key={ic} aria-pressed={icon === ic} aria-label={`Icon ${ic}`} onClick={() => setIcon(ic)} className={`grid h-11 w-11 place-items-center rounded-2xl border text-xl transition-colors ${icon === ic ? "border-cocoa bg-sage" : "border-sand bg-white hover:bg-sand/40"}`}>{ic}</button>)}</div></Group>
+      <div className="flex justify-end gap-2 pt-2"><Btn type="button" variant="ghost" onClick={onCancel}>Cancel</Btn><Btn type="submit" disabled={!name.trim()}>{initial ? "Save changes" : "Add habit"}</Btn></div>
+    </form>
+  );
+}
+
+function HabitsPage({ habits, setHabits, today }) {
+  const week = weekOf(today); const modal = useModal(); const DL = ["M", "T", "W", "T", "F", "S", "S"];
+  const days = week.filter((d) => d <= today).length;
+  const total = habits.reduce((n, h) => n + week.filter((d) => d <= today && h.log[d]).length, 0);
+  const pct = habits.length ? total / (habits.length * days) : 0;
+  const toggle = (id, d) => setHabits((hs) => hs.map((h) => { if (h.id !== id) return h; const log = { ...h.log }; if (log[d]) delete log[d]; else log[d] = true; return { ...h, log }; }));
+  const save = (data) => { modal.item ? setHabits((hs) => hs.map((h) => h.id === modal.item.id ? { ...h, ...data } : h)) : setHabits((hs) => [...hs, { id: uid(), log: {}, ...data }]); modal.hide(); };
+  return (
+    <>
+      <PageHeader title="Habits" sub="Tiny routines, gently tracked." action={<Btn onClick={() => modal.show()}><Plus size={16} />New habit</Btn>} />
+      <Card className="mb-5 p-6">
+        <div className="flex items-end justify-between gap-4"><div><h2 className="font-display text-xl">This week</h2><p className="text-sm text-cocoa/70">{fmtShort(week[0])} to {fmtShort(week[6])}</p></div><p className="font-display text-3xl">{Math.round(pct * 100)}%</p></div>
+        <div className="mt-4 h-3 overflow-hidden rounded-full bg-sand/50"><motion.div className="h-full rounded-full bg-moss" initial={{ width: 0 }} animate={{ width: `${pct * 100}%` }} transition={{ duration: 0.6, ease: "easeOut" }} /></div>
+        <p className="mt-2 text-xs text-cocoa/70">{total} check-ins so far across {habits.length} {habits.length === 1 ? "habit" : "habits"}</p>
+      </Card>
+      {habits.length === 0 ? <EmptyState title="No habits yet" text="Start with one tiny habit you'd like to keep." action={<Btn onClick={() => modal.show()}><Plus size={16} />Add a habit</Btn>} />
+        : <ul className="grid gap-4 md:grid-cols-2"><AnimatePresence initial={false}>{habits.map((h) => {
+          const count = week.filter((d) => h.log[d]).length; const st = streakOf(h.log, today);
+          return (
+            <motion.li layout key={h.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95 }} className="rounded-3xl border border-sand/60 bg-white p-5 shadow-soft">
+              <div className="flex items-start gap-3">
+                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-sage/60 text-xl" aria-hidden="true">{h.icon}</span>
+                <div className="min-w-0 flex-1"><p className="break-words font-medium">{h.name}</p><p className="mt-0.5 flex items-center gap-2 text-xs text-cocoa/70">{count}/7 this week{st > 0 && <span className="inline-flex items-center gap-1"><Flame size={12} className="text-terra" />{st} day{st > 1 ? "s" : ""}</span>}</p></div>
+                <div className="-mr-1 flex"><IconBtn label={`Edit ${h.name}`} onClick={() => modal.show(h)}><Pencil size={16} /></IconBtn><IconBtn label={`Delete ${h.name}`} onClick={() => setHabits((hs) => hs.filter((x) => x.id !== h.id))}><Trash2 size={16} /></IconBtn></div>
+              </div>
+              <div className="mt-4 grid grid-cols-7 gap-1.5">
+                {week.map((d, i) => (
+                  <div key={d} className="flex flex-col items-center gap-1">
+                    <span className={`text-[11px] ${d === today ? "font-semibold text-cocoa" : "text-cocoa/60"}`}>{DL[i]}</span>
+                    <motion.button whileTap={d > today ? undefined : { scale: 0.85 }} disabled={d > today} onClick={() => toggle(h.id, d)} aria-pressed={!!h.log[d]} aria-label={`${h.name}, ${fmtShort(d)}`}
+                      className={`grid h-9 w-9 place-items-center rounded-full border-2 transition-colors sm:h-10 sm:w-10 ${h.log[d] ? "border-moss bg-moss text-white" : d === today ? "border-clay bg-white" : "border-sand bg-cream"} ${d > today ? "cursor-not-allowed opacity-40" : "hover:border-clay"}`}>
+                      {h.log[d] && <Check size={16} strokeWidth={3} />}
+                    </motion.button>
+                    <span className="text-[10px] text-cocoa/50">{parseKey(d).getDate()}</span>
+                  </div>))}
+              </div>
+            </motion.li>);
+        })}</AnimatePresence></ul>}
+      <Modal open={modal.open} onClose={modal.hide} title={modal.item ? "Edit habit" : "New habit"}><HabitForm key={modal.k} initial={modal.item} onSave={save} onCancel={modal.hide} /></Modal>
+    </>
+  );
+}
+
+/* ---------- focus ---------- */
+function FocusPage({ timer }) {
+  const { mode, status, remaining, sessions, start, pause, reset, setMode } = timer;
+  const total = DUR[mode]; const MODES = [["focus", "Focus", "25 min"], ["short", "Short break", "5 min"], ["long", "Long break", "15 min"]];
+  const msg = { focus: "Settle in. One thing at a time.", short: "Stretch, sip some water, look out a window.", long: "A proper rest. You've earned it." }[mode];
+  const R = 118, C = 2 * Math.PI * R;
+  return (
+    <>
+      <PageHeader title="Focus Corner" sub="A quiet place to do one thing well." />
+      <Card className="mx-auto max-w-xl p-6 sm:p-10">
+        <div className="mx-auto grid max-w-sm grid-cols-3 gap-1 rounded-full bg-cream p-1" role="tablist" aria-label="Timer mode">
+          {MODES.map(([id, label]) => <button key={id} role="tab" aria-selected={mode === id} onClick={() => setMode(id)} className={`rounded-full px-2 py-2 text-xs transition-colors sm:text-sm ${mode === id ? "bg-cocoa text-cream" : "text-cocoa/80 hover:bg-sand/50"}`}>{label}</button>)}
+        </div>
+        <div className="relative mx-auto mt-8 grid h-64 w-64 place-items-center sm:h-72 sm:w-72">
+          <svg viewBox="0 0 260 260" className="absolute inset-0 -rotate-90" aria-hidden="true">
+            <circle cx="130" cy="130" r={R} fill="none" stroke="#EADCC8" strokeWidth="10" opacity=".6" />
+            <circle cx="130" cy="130" r={R} fill="none" stroke={mode === "focus" ? "#A98265" : "#8DAE84"} strokeWidth="10" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - remaining / total)} style={{ transition: "stroke-dashoffset .4s linear" }} />
+          </svg>
+          <div className="text-center">
+            <p className="font-display text-6xl tabular-nums sm:text-7xl" role="timer" aria-live="off">{fmtClock(remaining)}</p>
+            <p className="mt-1 text-sm text-cocoa/70">{status === "running" ? "In progress" : status === "paused" ? "Paused" : "Ready"}</p>
+          </div>
+        </div>
+        <div className="mt-6 flex justify-center gap-3">
+          {status === "running" ? <Btn onClick={pause} className="min-w-[8rem]"><Pause size={16} />Pause</Btn> : <Btn onClick={start} className="min-w-[8rem]"><Play size={16} />{status === "paused" ? "Resume" : "Start"}</Btn>}
+          <Btn variant="peach" onClick={reset}><RotateCcw size={16} />Reset</Btn>
+        </div>
+        <p className="mt-6 text-center text-sm text-cocoa/80">{msg}</p>
+        <div className="mx-auto mt-4 w-40"><Capybara mood="calm" yuzu /></div>
+        <p className="mt-2 text-center text-xs text-cocoa/70">{sessions} focus session{sessions === 1 ? "" : "s"} completed today</p>
+      </Card>
+    </>
+  );
+}
+
+function useTimer(today, notify) {
+  const [t, setT] = useLS("hb_timer", { mode: "focus", status: "idle", endsAt: null, remaining: DUR.focus });
+  const [sess, setSess] = useLS("hb_sessions", { date: today, count: 0 });
+  const [, setTick] = useState(0);
+  const running = t.status === "running";
+  useEffect(() => {
+    if (!running) return;
+    let last = -1;
+    const id = setInterval(() => { const r = Math.ceil((t.endsAt - Date.now()) / 1000); if (r !== last) { last = r; setTick((x) => x + 1); } }, 250);
+    return () => clearInterval(id);
+  }, [running, t.endsAt]);
+  const remaining = running ? Math.max(0, Math.ceil((t.endsAt - Date.now()) / 1000)) : t.remaining;
+  useEffect(() => {
+    if (!running || remaining > 0) return;
+    beep();
+    if (t.mode === "focus") {
+      const count = (sess.date === today ? sess.count : 0) + 1; setSess({ date: today, count });
+      const next = count % 4 === 0 ? "long" : "short";
+      setT({ mode: next, status: "idle", endsAt: null, remaining: DUR[next] }); notify("Focus session complete. Time for a break.");
+    } else { setT({ mode: "focus", status: "idle", endsAt: null, remaining: DUR.focus }); notify("Break over. Ready when you are."); }
+  }, [running, remaining]);
+  useEffect(() => { document.title = running ? `${fmtClock(remaining)} · HappyBara` : "HappyBara"; }, [running, remaining]);
+  return {
+    mode: t.mode, status: t.status, remaining, sessions: sess.date === today ? sess.count : 0,
+    start: () => setT((s) => ({ ...s, status: "running", endsAt: Date.now() + s.remaining * 1000 })),
+    pause: () => setT((s) => ({ ...s, status: "paused", remaining, endsAt: null })),
+    reset: () => setT((s) => ({ ...s, status: "idle", endsAt: null, remaining: DUR[s.mode] })),
+    setMode: (m) => setT({ mode: m, status: "idle", endsAt: null, remaining: DUR[m] })
+  };
+}
+
+/* ---------- notes ---------- */
+function NoteForm({ initial, onSave, onCancel }) {
+  const [f, setF] = useState(() => ({ title: "", body: "", color: "sage", ...initial }));
+  const submit = (e) => { e.preventDefault(); if (!f.title.trim() && !f.body.trim()) return; onSave({ title: f.title.trim(), body: f.body, color: f.color }); };
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <Field label="Title"><input autoFocus className={inputCls} value={f.title} maxLength={60} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="Give it a name" /></Field>
+      <Field label="Note"><textarea className={inputCls} rows={8} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} placeholder="Write whatever's on your mind…" /></Field>
+      <Group label="Colour"><div className="flex gap-3">{Object.entries(NOTE_COLORS).map(([c, cls]) => <button type="button" key={c} aria-label={c} aria-pressed={f.color === c} onClick={() => setF({ ...f, color: c })} className={`h-10 w-10 rounded-full border-2 transition-transform ${cls} ${f.color === c ? "scale-110 border-cocoa" : "border-sand"}`} />)}</div></Group>
+      <div className="flex justify-end gap-2 pt-2"><Btn type="button" variant="ghost" onClick={onCancel}>Cancel</Btn><Btn type="submit" disabled={!f.title.trim() && !f.body.trim()}>Save note</Btn></div>
+    </form>
+  );
+}
+
+function NotesPage({ notes, setNotes }) {
+  const modal = useModal();
+  const list = [...notes].sort((a, b) => b.updated - a.updated);
+  const save = (data) => { modal.item ? setNotes((ns) => ns.map((n) => n.id === modal.item.id ? { ...n, ...data, updated: Date.now() } : n)) : setNotes((ns) => [{ id: uid(), updated: Date.now(), ...data }, ...ns]); modal.hide(); };
+  return (
+    <>
+      <PageHeader title="Happy Notes" sub="Small thoughts, kept somewhere safe." action={<Btn onClick={() => modal.show()}><Plus size={16} />New note</Btn>} />
+      {list.length === 0 ? <EmptyState title="No notes yet" text="Jot down a thought, a win, or something you don't want to forget." action={<Btn onClick={() => modal.show()}><Plus size={16} />Write a note</Btn>} />
+        : <div className="columns-1 gap-4 sm:columns-2 xl:columns-3"><AnimatePresence initial={false}>{list.map((n) => (
+          <motion.article key={n.id} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95 }} whileHover={{ y: -3 }} className={`mb-4 break-inside-avoid rounded-3xl border border-sand/50 p-5 shadow-soft ${NOTE_COLORS[n.color] || "bg-white"}`}>
+            {n.title && <h3 className="break-words font-display text-lg leading-snug">{n.title}</h3>}
+            {n.body && <p className="mt-2 line-clamp-[8] whitespace-pre-wrap break-words text-sm text-cocoa/85">{n.body}</p>}
+            <div className="mt-4 flex items-center justify-between"><span className="text-xs text-cocoa/70">{new Date(n.updated).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
+              <div className="-mr-2 flex"><IconBtn label={`Edit ${n.title || "note"}`} onClick={() => modal.show(n)}><Pencil size={15} /></IconBtn><IconBtn label={`Delete ${n.title || "note"}`} onClick={() => setNotes((ns) => ns.filter((x) => x.id !== n.id))}><Trash2 size={15} /></IconBtn></div></div>
+          </motion.article>))}</AnimatePresence></div>}
+      <Modal open={modal.open} onClose={modal.hide} title={modal.item ? "Edit note" : "New note"}><NoteForm key={modal.k} initial={modal.item} onSave={save} onCancel={modal.hide} /></Modal>
+    </>
+  );
+}
+
+/* ---------- app shell ---------- */
+const PAGE_IDS = NAV.map((n) => n.id);
+const readHash = () => { const h = window.location.hash.replace(/^#\/?/, ""); return PAGE_IDS.includes(h) ? h : "home"; };
+
+function App() {
+  const now = useClock(); const today = keyOf(now);
+  const [page, setPage] = useState(readHash);
+  const [tasks, setTasks] = useLS("hb_tasks", seedTasks);
+  const [habits, setHabits] = useLS("hb_habits", seedHabits);
+  const [notes, setNotes] = useLS("hb_notes", seedNotes);
+  const [planner, setPlanner] = useLS("hb_planner", seedPlanner);
+  const [prefs, setPrefs] = useLS("hb_prefs", { name: "" });
+  const [toast, setToast] = useState(null);
+  const notify = useCallback((msg) => setToast({ msg, k: Date.now() }), []);
+  const timer = useTimer(today, notify);
+
+  useEffect(() => { const f = () => { setPage(readHash()); window.scrollTo(0, 0); }; window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); }, []);
+  useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), 2400); return () => clearTimeout(id); }, [toast]);
+
+  const addTask = (data) => { setTasks((ts) => [{ ...data, id: uid(), done: false, createdAt: Date.now() }, ...ts]); notify("Task added."); };
+  const updateTask = (id, data) => setTasks((ts) => ts.map((t) => t.id === id ? { ...t, ...data } : t));
+  const deleteTask = (id) => setTasks((ts) => ts.filter((t) => t.id !== id));
+  const toggleTask = (id) => {
+    const t = tasks.find((x) => x.id === id); if (!t) return;
+    setTasks((ts) => ts.map((x) => x.id === id ? { ...x, done: !x.done, completedAt: x.done ? null : Date.now() } : x));
+    if (!t.done) notify(pick(CHEERS));
+  };
+
+  let view;
+  if (page === "tasks") view = <TasksPage {...{ tasks, today, addTask, updateTask, deleteTask, toggleTask }} />;
+  else if (page === "planner") view = <PlannerPage {...{ tasks, today, planner, setPlanner, toggleTask }} />;
+  else if (page === "habits") view = <HabitsPage {...{ habits, setHabits, today }} />;
+  else if (page === "focus") view = <FocusPage timer={timer} />;
+  else if (page === "notes") view = <NotesPage {...{ notes, setNotes }} />;
+  else view = <HomePage {...{ tasks, today, now, name: prefs.name, setPrefs, addTask, toggleTask }} />;
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-sand/60 bg-white/70 p-6 md:flex">
+        <a href="#/home" className="flex items-center gap-3">
+          <span className="grid h-11 w-11 place-items-center overflow-hidden rounded-2xl bg-sage p-1.5"><LogoMark /></span>
+          <span className="font-display text-2xl">HappyBara</span>
+        </a>
+        <nav className="mt-10 flex flex-col gap-1" aria-label="Main">
+          {NAV.map(({ id, label, icon: Icon }) => (
+            <a key={id} href={`#/${id}`} aria-current={page === id ? "page" : undefined} className="relative flex items-center gap-3 rounded-2xl px-4 py-3 text-sm transition-colors hover:bg-sand/40">
+              {page === id && <motion.span layoutId="side-active" className="absolute inset-0 rounded-2xl bg-sage" transition={{ type: "spring", damping: 30, stiffness: 380 }} />}
+              <Icon size={18} className="relative" /><span className="relative font-medium">{label}</span>
+            </a>
+          ))}
+        </nav>
+        <div className="mt-auto rounded-2xl bg-cream p-4 text-sm text-cocoa/80">A little happier, one task at a time.</div>
+      </aside>
+
+      <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-sand/60 bg-cream/90 px-4 py-3 backdrop-blur md:hidden">
+        <span className="grid h-9 w-9 place-items-center rounded-xl bg-sage p-1"><LogoMark /></span>
+        <span className="font-display text-xl">HappyBara</span>
+        {timer.status === "running" && <a href="#/focus" className="ml-auto rounded-full bg-peach px-3 py-1 text-xs tabular-nums">{fmtClock(timer.remaining)}</a>}
+      </header>
+
+      <div className="md:pl-64">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.main key={page} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.22 }} className="mx-auto max-w-5xl px-4 pb-28 pt-6 sm:px-8 md:pb-12 md:pt-10">
+            {view}
+          </motion.main>
+        </AnimatePresence>
+      </div>
+
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-sand/60 bg-white/95 px-1 pb-[max(0.4rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur md:hidden" aria-label="Main">
+        {NAV.map(({ id, short, icon: Icon }) => (
+          <a key={id} href={`#/${id}`} aria-current={page === id ? "page" : undefined} className="relative flex flex-col items-center gap-0.5 rounded-2xl py-1.5 text-[10px]">
+            {page === id && <motion.span layoutId="tab-active" className="absolute inset-x-1 inset-y-0 rounded-2xl bg-sage" transition={{ type: "spring", damping: 30, stiffness: 380 }} />}
+            <Icon size={20} className="relative" /><span className="relative font-medium">{short}</span>
+          </a>
+        ))}
+      </nav>
+
+      <div className="pointer-events-none fixed inset-x-0 bottom-24 z-[60] flex justify-center px-4 md:bottom-8 md:pl-64">
+        <AnimatePresence>
+          {toast && <motion.div key={toast.k} role="status" initial={{ opacity: 0, y: 16, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8 }} className="flex items-center gap-2 rounded-full bg-cocoa px-5 py-3 text-sm text-cream shadow-soft"><Sparkles size={15} />{toast.msg}</motion.div>}
+        </AnimatePresence>
+      </div>
+    </MotionConfig>
+  );
+}
+
+createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
